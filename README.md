@@ -61,3 +61,6 @@ Supabase free-plan quotas and email delivery limits can change. Cloud sync is ma
 - JavaScript syntax check: passed (`node --check app.js`).
 - ZIP integrity: checked after packaging.
 - Browser interaction, live TMDB requests, Supabase authentication/cloud sync, GitHub Pages deployment and Android installation: not tested in this environment. Configure your own keys and test before relying on it.
+
+## Search-first update
+Home shows search, type buttons and a filter sheet. Each profile has separate movie and series languages (tick order sets priority for new ticks). Age filtering and dubbed/subtitle filters are not implemented. Not tested in a browser.

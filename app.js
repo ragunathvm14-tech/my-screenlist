@@ -4,12 +4,12 @@ let db={items:{},cols:{},set:{key:'',lang:'ta',region:'IN',url:'',anon:''}};
 try{const s=JSON.parse(localStorage.getItem(KEY));if(s)db={...db,...s}}catch{}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(db))}catch{alert('Storage full or blocked. Export a backup.')}};
 db.profiles??=[{id:'main',name:'Me',icon:'🎬',pin:'',items:db.items,cols:db.cols,lang:db.set.lang,region:db.set.region}];
-db.profiles.forEach(p=>{p.items??={};p.cols??={};p.completedEpisodes??={};p.lang??='ta';p.region??='IN';p.country??='India';p.state??='';p.dob??='';p.uiLang??='en';});
+db.profiles.forEach(p=>{p.items??={};p.cols??={};p.completedEpisodes??={};p.lang??='ta';p.region??='IN';p.country??='India';p.state??='';p.dob??='';p.uiLang??='en';p.mlangs??=[p.lang].filter(Boolean);p.slangs??=[p.lang].filter(Boolean);});
 delete db.items;delete db.cols;
 let P=db.profiles.find(p=>p.id==db.active)||db.profiles[0],locked=!!P.pin;
 const owner=()=>P.id=='main';
 async function hash(id,pin){return[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(id+':'+pin)))].map(x=>x.toString(16).padStart(2,'0')).join('')}
-function use(p){P=p;db.active=p.id;locked=!!p.pin;f={type:'movie',q:'',lang:null,cat:'',sort:'popularity.desc',year:''};lf={type:'movie',view:'',q:''};save();location.hash='explore';route()}
+function use(p){P=p;db.active=p.id;locked=!!p.pin;f=fresh();lf={type:'movie',view:'',q:''};save();location.hash='explore';route()}
 function lock(){
   $('#app').innerHTML=`<h2>${esc(P.icon)} ${esc(P.name)}</h2><form class="row" id="lf"><input id="pin" type="password" inputmode="numeric" placeholder="PIN"><button>Unlock</button></form><p id="msg"></p><h3>Switch profile</h3><div class="row">${db.profiles.map(p=>`<button data-p="${esc(p.id)}">${esc(p.icon)} ${esc(p.name)}</button>`).join('')}</div>`;
   $('#lf').onsubmit=async e=>{e.preventDefault();if(await hash(P.id,$('#pin').value)==P.pin){locked=false;route()}else $('#msg').textContent='Wrong PIN'};
@@ -28,37 +28,65 @@ async function api(path,p={}){
 const img=(p,w=342)=>p?`https://image.tmdb.org/t/p/w${w}${p}`:'';
 const card=(m,t,note='')=>`<a href="#title/${m.media_type||m.type||t}/${m.id}"><img loading="lazy" src="${img(m.poster_path||m.poster)}" alt="">${esc(m.title||m.name)}<br><small>${esc(note||(m.release_date||m.first_air_date||m.year||'').slice(0,4))}</small></a>`;
 const grid=h=>`<div class="grid">${h||'<p>Nothing here yet.</p>'}</div>`;
-let f={type:'movie',q:'',lang:null,cat:'',sort:'popularity.desc',year:''},run=0;
+const fresh=()=>({type:'movie',q:'',by:'title',lang:'',cat:'',sort:'popularity.desc',year:'',country:'',ott:'',min:'',rel:''});
+let f=fresh(),run=0;
 const CATS={'':'All genres',g28:'Action',g35:'Comedy',g27:'Horror',g53:'Thriller',g9648:'Mystery',g10749:'Romance',g14:'Fantasy',g878:'Science fiction',g80:'Crime',g18:'Drama',g16:'Animation',g99:'Documentary',k:'Feel good'};
 const TVCATS={'':'All genres',g10759:'Action & adventure',g35:'Comedy',g9648:'Mystery',g80:'Crime',g18:'Drama',g16:'Animation',g10765:'Sci-fi & fantasy',g99:'Documentary',g10751:'Family'};
 
+const prefs=t=>(t=='tv'?P.slangs:P.mlangs)||[];
+const rank=(l,t)=>{const i=prefs(t).indexOf(l);return i<0?99:i};
+async function find(){
+  const t=f.type;
+  if(f.q){
+    if(f.by=='person'){
+      const person=(await api('/search/person',{query:f.q})).results[0];if(!person)return[];
+      const c=await api('/person/'+person.id+'/combined_credits');
+      const all=[...c.cast,...c.crew.filter(x=>x.job=='Director')].filter(x=>x.media_type==t);
+      return[...new Map(all.map(x=>[x.id,x])).values()].sort((x,y)=>rank(x.original_language,t)-rank(y.original_language,t)||y.popularity-x.popularity);
+    }
+    return(await api('/search/'+t,{query:f.q})).results.sort((x,y)=>rank(x.original_language,t)-rank(y.original_language,t));
+  }
+  const date=t=='movie'?'primary_release_date':'first_air_date',p={sort_by:f.sort};
+  if(f.sort=='new'){p.sort_by=date+'.desc';p[date+'.lte']=new Date().toISOString().slice(0,10)}
+  if(f.sort=='old')p.sort_by=date+'.asc';
+  if(f.sort=='vote_average.desc')p['vote_count.gte']=100;
+  if(f.sort=='gem')Object.assign(p,{sort_by:'vote_average.desc','vote_count.gte':30,'vote_count.lte':500});
+  if(f.cat=='k')p.with_genres='35|10751';else if(f.cat)p.with_genres=f.cat.slice(1);
+  if(f.year)p[t=='movie'?'primary_release_year':'first_air_date_year']=f.year;
+  if(f.country)p.with_origin_country=f.country.toUpperCase();
+  if(f.min)Object.assign(p,{'vote_average.gte':f.min,'vote_count.gte':p['vote_count.gte']||30});
+  if(f.ott)Object.assign(p,{with_watch_providers:f.ott,watch_region:P.region});
+  if(f.rel&&t=='movie')Object.assign(p,{with_release_type:f.rel,region:P.region});
+  const get=async l=>(await api('/discover/'+t,l?{...p,with_original_language:l}:p)).results;
+  if(f.lang)return get(f.lang);
+  const groups=await Promise.all([...prefs(t),''].map(get));
+  return[...new Map(groups.flat().map(x=>[x.id,x])).values()];
+}
 async function explore(){
-  const me=++run;f.lang??=P.lang;
-  $('#app').innerHTML=`<form class="row" id="sf"><select id="searchMode"><option value="title">Title</option><option value="person">Actor / Director</option></select><input id="q" placeholder="Search movies or series" value="${esc(f.q)}"><button>Search</button></form>
-  <div class="row"><select id="type">${opts({movie:'Movies',tv:'TV series',collection:'Franchises'},f.type)}</select><select id="lang">${opts(LANG,f.lang)}</select><select id="cat">${opts(f.type=='tv'?TVCATS:CATS,f.cat)}</select>
-  <select id="sort">${opts({'popularity.desc':'Popular','vote_average.desc':'Highest rated',new:'Latest',old:'Oldest',gem:'Underrated'},f.sort)}</select><input id="year" type="number" placeholder="Year" value="${esc(f.year)}"></div><div id="out">Loading…</div>`;
+  const me=++run;
+  $('#app').innerHTML=`<form class="search" id="sf"><input id="q" type="search" aria-label="Search" placeholder="Search movies and series" value="${esc(f.q)}"><button>Search</button><button type="button" id="open" aria-label="Filters">⚙︎</button></form>
+  <div class="chips">${Object.entries({movie:'Movies',tv:'TV series',collection:'Franchises'}).map(([k,n])=>`<button data-t="${k}" class="${k==f.type?'on':''}">${n}</button>`).join('')}</div><div id="out">Loading…</div><dialog id="sheet"></dialog>`;
   $('#sf').onsubmit=e=>{e.preventDefault();f.q=$('#q').value.trim();explore()};
-  for(const k of['type','lang','cat','sort','year'])$('#'+k).onchange=e=>{f[k]=e.target.value;if(k=='type')f.cat='';explore()};
+  document.querySelectorAll('[data-t]').forEach(x=>x.onclick=()=>{f.type=x.dataset.t;f.cat=f.ott='';explore()});
+  $('#open').onclick=filters;
   try{
-    let d;
     if(f.type=='collection'){
-      d=f.q?await api('/search/collection',{query:f.q}):{results:[]};
-      if(me==run)$('#out').innerHTML=grid(d.results.map(c=>`<a href="#franchise/${c.id}"><img src="${img(c.poster_path)}" alt="">${esc(c.name)}</a>`).join(''))+(f.q?'':'<p>Search a franchise, such as Harry Potter.</p>');return;
+      const list=f.q?(await api('/search/collection',{query:f.q})).results:[];
+      if(me==run)$('#out').innerHTML=f.q?grid(list.map(c=>`<a href="#franchise/${c.id}"><img src="${img(c.poster_path)}" alt="">${esc(c.name)}</a>`).join('')):'<p>Search a franchise, such as Harry Potter.</p>';
+      return;
     }
-    if(f.q){const mode=$('#searchMode')?.value||'title';if(mode=='person'){const people=await api('/search/person',{query:f.q});const person=people.results?.[0];if(!person){d={results:[]}}else{const credits=await api('/person/'+person.id+'/combined_credits');d={results:(credits.cast||[]).filter(x=>x.media_type==f.type).sort((a,b)=>(b.popularity||0)-(a.popularity||0))};}}else d=await api('/search/'+f.type,{query:f.q});}
-    else{
-      const date=f.type=='movie'?'primary_release_date':'first_air_date',p={sort_by:f.sort};
-      if(f.sort=='new'){p.sort_by=date+'.desc';p[date+'.lte']=new Date().toISOString().slice(0,10)}
-      if(f.sort=='old')p.sort_by=date+'.asc';
-      if(f.sort=='vote_average.desc')p['vote_count.gte']=100;
-      if(f.sort=='gem')Object.assign(p,{sort_by:'vote_average.desc','vote_count.gte':30,'vote_count.lte':500});
-      if(f.lang)p.with_original_language=f.lang;
-      if(f.cat=='k')p.with_genres='35|10751';else if(f.cat)p.with_genres=f.cat.slice(1);
-      if(f.year)p[f.type=='movie'?'primary_release_year':'first_air_date_year']=f.year;
-      d=await api('/discover/'+f.type,p);
-    }
-    if(me==run)$('#out').innerHTML=(f.q?'<small>Filters apply when the search box is empty.</small>':'')+grid(d.results.map(m=>card(m,f.type)).join(''));
+    const list=await find();
+    if(me==run)$('#out').innerHTML=grid(list.map(m=>card(m,f.type)).join(''));
   }catch(e){if(me==run)fail(e,'#out')}
+}
+function filters(){
+  const d=$('#sheet'),sel=(i,l,o)=>`<label>${l}<select id="${i}">${opts(o,f[i])}</select></label>`,inp=(i,l)=>`<label>${l}<input id="${i}" value="${esc(f[i])}"></label>`;
+  d.innerHTML=`<h3>Filters</h3>${sel('by','Search by',{title:'Title',person:'Actor or director'})}${sel('lang','Original language',{...LANG,'':'My languages first'})}${sel('cat','Genre',f.type=='tv'?TVCATS:CATS)}${inp('year','Release year')}${inp('country','Country of origin (code, such as IN)')}${sel('ott','OTT platform ('+esc(P.region)+')',{'':'Any'})}${sel('min','Minimum rating',{'':'Any',6:'6+',7:'7+',8:'8+'})}${sel('sort','Sort by',{'popularity.desc':'Popular','vote_average.desc':'Highest rated',new:'Latest release',old:'Oldest release',gem:'Underrated'})}${f.type=='movie'?sel('rel','Release type',{'':'Any','2|3':'Theatrical',4:'Digital / OTT'}):''}<p><small>Filters work when the search box is empty. Dubbed audio and subtitle filters aren’t available from TMDB.</small></p><div class="row"><button id="apply">Apply</button><button id="clear">Clear</button><button id="close">Close</button></div>`;
+  d.showModal();
+  if(f.type!='collection')api('/watch/providers/'+f.type,{watch_region:P.region}).then(r=>{$('#ott').innerHTML=opts(Object.fromEntries([['','Any'],...r.results.map(x=>[x.provider_id,esc(x.provider_name)])]),f.ott)}).catch(()=>{});
+  $('#apply').onclick=()=>{for(const k of['by','lang','cat','year','country','ott','min','sort','rel'])if($('#'+k))f[k]=$('#'+k).value.trim();if(!['by'].some(k=>f[k]=='person'))f.q=$('#q').value.trim();d.close();explore()};
+  $('#clear').onclick=()=>{f={...fresh(),type:f.type};d.close();explore()};
+  $('#close').onclick=()=>d.close();
 }
 function fail(e,sel='#app'){$(sel).innerHTML=`<p>${esc(e.message)}</p><button onclick="route()">Retry</button>`}
 const slim=(m,type)=>({id:m.id,type,title:m.title||m.name,poster:m.poster_path,year:(m.release_date||m.first_air_date||'').slice(0,4)});
@@ -89,7 +117,7 @@ async function title(type,id){
   $('#sv').onclick=()=>{const v=i=>$('#'+i)?.value;P.items[k]={...it,...slim(m,type),status:v('status'),fav:$('#fav').checked,rating:v('rating'),date:v('date'),season:v('season'),episode:v('episode'),notes:v('notes')};
     const c=v('col').trim();if(c)P.cols[c]=[...new Set([...(P.cols[c]||[]),k])];save();$('#sv').textContent='Saved'};
   if(type=='tv'){
-    const loadEpisodes=async()=>{const season=Number($('#episodeSeason').value),box=$('#episodeList');box.textContent='Loading episodes…';try{const data=await api(`/${type}/${id}/season/${season}`);const done=new Set(it.completedEpisodes?.[season]||[]);box.innerHTML=(data.episodes||[]).map(ep=>`<label class="episode-row"><input type="checkbox" data-ep="${ep.episode_number}" ${done.has(ep.episode_number)?'checked':''}><span><b>${ep.episode_number}. ${esc(ep.name)}</b><small>${esc(ep.air_date||'Air date unknown')} · ${ep.runtime||'?'} min</small><small>${esc(ep.overview||'No episode summary available.')}</small></span></label>`).join('')||'<p>No episode list available.</p>';const saveEpisodes=document.createElement('button');saveEpisodes.textContent='Save episode progress';saveEpisodes.onclick=()=>{it.completedEpisodes??={};it.completedEpisodes[season]=[...box.querySelectorAll('[data-ep]:checked')].map(x=>Number(x.dataset.ep));it.season=season;it.episode=Math.max(0,...it.completedEpisodes[season]);P.items[k]={...P.items[k],...it};save();saveEpisodes.textContent='Progress saved'};box.append(saveEpisodes)}catch(e){box.textContent='Could not load episodes: '+e.message}};
+    const loadEpisodes=async()=>{const season=Number($('#episodeSeason').value),box=$('#episodeList');box.textContent='Loading episodes…';try{const data=await api(`/${type}/${id}/season/${season}`);const done=new Set(it.completedEpisodes?.[season]||[]);box.innerHTML=(data.episodes||[]).map(ep=>`<label class="episode-row"><input type="checkbox" data-ep="${ep.episode_number}" ${done.has(ep.episode_number)?'checked':''}><span><b>${ep.episode_number}. ${esc(ep.name)}</b><small>${esc(ep.air_date||'Air date unknown')} · ${ep.runtime||'?'} min</small><small>${esc(ep.overview||'No episode summary available.')}</small></span></label>`).join('')||'<p>No episode list available.</p>';const saveEpisodes=document.createElement('button');saveEpisodes.textContent='Save episode progress';saveEpisodes.onclick=()=>{it.completedEpisodes??={};it.completedEpisodes[season]=[...box.querySelectorAll('[data-ep]:checked')].map(x=>Number(x.dataset.ep));it.season=season;it.episode=Math.max(0,...it.completedEpisodes[season]);P.items[k]={...slim(m,type),...P.items[k],...it};save();saveEpisodes.textContent='Progress saved'};box.append(saveEpisodes)}catch(e){box.textContent='Could not load episodes: '+e.message}};
     $('#loadEpisodes').onclick=loadEpisodes;loadEpisodes();
   }
   $('#rm').onclick=()=>{if(!confirm('Remove from library and all collections?'))return;delete P.items[k];for(const c in P.cols)P.cols[c]=P.cols[c].filter(x=>x!=k);save();route()};
@@ -131,7 +159,7 @@ function merge(d){
     for(const x of d.profiles){
       if(typeof x?.id!='string'||typeof x.name!='string')continue;
       let p=db.profiles.find(q=>q.id==x.id);
-      if(!p)db.profiles.push(p={id:x.id,name:x.name,icon:String(x.icon||'🎬'),pin:String(x.pin||''),lang:String(x.lang||''),region:String(x.region||'IN'),items:{},cols:{}});
+      if(!p)db.profiles.push(p={id:x.id,name:x.name,icon:String(x.icon||'🎬'),pin:String(x.pin||''),lang:String(x.lang||''),region:String(x.region||'IN'),items:{},cols:{},completedEpisodes:{},country:String(x.country||'India'),state:String(x.state||''),dob:String(x.dob||''),uiLang:String(x.uiLang||'en'),mlangs:Array.isArray(x.mlangs)?x.mlangs:[x.lang||'ta'],slangs:Array.isArray(x.slangs)?x.slangs:[x.lang||'ta']});
       added+=mergeInto(p,x);
     }
   }else added=mergeInto(P,d);
@@ -143,19 +171,19 @@ function settings(){
   const s=db.set,inp=(i,l,v,t='text')=>`<label>${l}<input id="${i}" type="${t}" value="${esc(v)}"></label>`;
   $('#app').innerHTML=`<h3>Profiles</h3><div class="row">${db.profiles.map(p=>`<button data-p="${esc(p.id)}">${esc(p.icon)} ${esc(p.name)}${p==P?' ✓':''}</button>`).join('')}</div>
   <div class="row">${owner()?'<button id="padd">Add profile</button>':''}<button id="pedit">Edit this profile</button><button id="ppin">Set or remove PIN</button>${owner()?'':'<button id="pdel">Delete this profile</button>'}${P.pin?'<button id="plock">Lock</button>':''}</div>
-  ${inp('key','TMDB API key (v3)',s.key,'password')}${inp('region','Country code (IN, US, GB)',P.region)}${inp('country','Country',P.country||'India')}${inp('state','State / region',P.state||'')}${inp('dob','Date of birth (for age filtering)',P.dob||'','date')}<p><label>Website language <select id="uiLang">${opts({en:'English',ta:'தமிழ்'},P.uiLang||'en')}</select></label></p><p><label>Preferred language <select id="lang">${opts(LANG,P.lang)}</select></label></p><button id="sv">Save settings</button>
+  ${inp('key','TMDB API key (v3)',s.key,'password')}${inp('region','Country code (IN, US, GB)',P.region)}${inp('country','Country',P.country||'India')}${inp('state','State / region',P.state||'')}${inp('dob','Date of birth (for age filtering)',P.dob||'','date')}<p><label>Website language <select id="uiLang">${opts({en:'English',ta:'தமிழ்'},P.uiLang||'en')}</select></label></p>${[['mlangs','Preferred movie languages'],['slangs','Preferred series languages']].map(([k,n])=>`<fieldset id="${k}"><legend>${n}</legend>${Object.entries(LANG).filter(([c])=>c).map(([c,l])=>`<label class="tick"><input type="checkbox" value="${c}" ${P[k].includes(c)?'checked':''}> ${l}</label>`).join('')}</fieldset>`).join('')}<button id="sv">Save settings</button>
   <h3>Backup</h3><div class="row"><button id="exp">Export JSON</button><input id="imp" type="file" accept=".json"></div>
   <h3>Cloud account (optional)</h3>${inp('url','Supabase project URL',s.url)}${inp('anon','Supabase anon key',s.anon)}${inp('em','Email','','email')}${inp('pw','Password','','password')}${inp('otp','Email code (new accounts only)','')}
   <div class="row"><button data-a="up">Create account</button><button data-a="otp">Verify code</button><button data-a="in">Log in</button><button data-a="reset">Send password reset</button><button data-a="change">Change password</button><button data-a="push">Upload library</button><button data-a="pull">Download and merge</button><button data-a="out">Log out</button></div><p id="msg"></p>`;
   pick();
   const ask=p=>{const n=prompt('Profile name',p.name)?.trim();if(!n)return false;p.name=n;p.icon=prompt('Picture (one emoji)',p.icon)?.trim()||p.icon;return true};
-  if($('#padd'))$('#padd').onclick=()=>{const p={id:'p'+Date.now(),name:'',icon:'🙂',pin:'',items:{},cols:{},completedEpisodes:{},lang:P.lang,region:P.region,country:P.country||'India',state:'',dob:'',uiLang:P.uiLang||'en'};if(ask(p)){db.profiles.push(p);save();settings()}};
+  if($('#padd'))$('#padd').onclick=()=>{const p={id:'p'+Date.now(),name:'',icon:'🙂',pin:'',items:{},cols:{},completedEpisodes:{},lang:P.lang,region:P.region,country:P.country||'India',state:'',dob:'',uiLang:P.uiLang||'en',mlangs:[...P.mlangs],slangs:[...P.slangs]};if(ask(p)){db.profiles.push(p);use(p);location.hash='settings'}};
   $('#pedit').onclick=()=>{if(ask(P)){save();settings()}};
   $('#ppin').onclick=async()=>{const n=prompt('New PIN, 4 to 8 digits (leave empty to remove)');if(n===null)return;if(n&&!/^\d{4,8}$/.test(n))return alert('Use 4 to 8 digits.');P.pin=n?await hash(P.id,n):'';save();settings()};
   if($('#pdel'))$('#pdel').onclick=()=>{if(!confirm('Delete this profile and its library?'))return;db.profiles=db.profiles.filter(p=>p!=P);use(db.profiles[0])};
   if($('#plock'))$('#plock').onclick=()=>{locked=true;route()};
   const v=i=>$('#'+i).value.trim(),say=t=>$('#msg').textContent=t;
-  $('#sv').onclick=()=>{Object.assign(s,{key:v('key'),url:v('url'),anon:v('anon')});P.region=v('region').toUpperCase();P.country=v('country');P.state=v('state');P.dob=v('dob');P.uiLang=$('#uiLang').value;P.lang=v('lang');sb=null;f.lang=null;save();$('#sv').textContent='Saved'};
+  $('#sv').onclick=()=>{Object.assign(s,{key:v('key'),url:v('url'),anon:v('anon')});P.region=v('region').toUpperCase();P.country=v('country');P.state=v('state');P.dob=v('dob');P.uiLang=$('#uiLang').value;for(const k of['mlangs','slangs']){const now=[...document.querySelectorAll('#'+k+' :checked')].map(x=>x.value);P[k]=[...P[k].filter(x=>now.includes(x)),...now.filter(x=>!P[k].includes(x))]}P.lang=P.mlangs[0]||'';sb=null;f=fresh();save();$('#sv').textContent='Saved'};
   $('#exp').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(backup())],{type:'application/json'}));a.download='screenlist-backup.json';a.click()};
   $('#imp').onchange=async e=>{try{alert(merge(JSON.parse(await e.target.files[0].text()))+' titles added. Existing ones were kept.')}catch(x){alert(x.message)}};
   document.querySelectorAll('[data-a]').forEach(b=>b.onclick=async()=>{try{
