@@ -1,0 +1,16 @@
+{
+  "name": "My Screenlist",
+  "short_name": "Screenlist",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0a0d14",
+  "theme_color": "#10131c",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
