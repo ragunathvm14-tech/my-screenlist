@@ -64,3 +64,25 @@ Supabase free-plan quotas and email delivery limits can change. Cloud sync is ma
 
 ## Search-first update
 Home shows search, type buttons and a filter sheet. Each profile has separate movie and series languages (tick order sets priority for new ticks). Age filtering and dubbed/subtitle filters are not implemented. Not tested in a browser.
+
+
+## Interface refresh (December 2026)
+
+This update keeps the existing plain HTML/CSS/JavaScript application and its `msl3` local-storage data model. It does not replace the application with a demo. The Explore screen now has a clearer search-first hierarchy, more deliberate mobile spacing, a filter-sheet entry point, and a helpful TMDB setup card instead of an unstyled missing-key error. Settings are grouped into expandable sections for profiles, discovery preferences, TMDB, backup/restore, and optional Supabase sync. The visual system has been refreshed with accessible focus states, responsive poster grids, reduced-motion support, and Android safe-area spacing.
+
+### Updating without losing your library
+
+1. Open the current published site on the same device and export a JSON backup from Settings.
+2. Replace the repository-root files with the contents of this ZIP and commit the changes. Keep the same repository and GitHub Pages source branch/folder.
+3. Reopen the published site and hard-refresh it if the old interface remains cached. The service-worker cache version has been incremented to force the updated app shell to load.
+4. If the browser's local storage is intact, existing `msl3` profiles and libraries are read by the updated app. Import your JSON backup only if you need to restore data; choose merge to preserve existing entries.
+
+### Validation performed for this refresh
+
+- ZIP archive integrity: passed.
+- `node --check app.js`: passed.
+- `node --check sw.js`: passed.
+- HTML parser validation: passed.
+- Live TMDB and Supabase requests, real Android device layout, GitHub Pages deployment, and authenticated cloud sync were not tested. A TMDB API key and a correctly configured Supabase project are still required for those services.
+
+The refresh does not claim to implement features that require unavailable verified data. In particular, dubbed-audio/subtitle availability, full DOB-based parental filtering, private encrypted local profiles, verified YouTube review selection, and critic-review analysis remain limitations described above.
